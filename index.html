@@ -1,1022 +1,1235 @@
-import React, { useState, useEffect, useRef } from 'react';
-
-// Leaflet CSS & JS 동적 주입을 위해 HTML 헤드에 추가
-// 이 앱은 Tailwind CSS와 Lucide Icons를 사용하여 현대적인 UI를 가집니다.
-
-export default function App() {
-  // 상태 관리
-  const [userLocation, setUserLocation] = useState({ lat: 37.4563, lng: 126.7052 }); // 기본값: 인천 (시스템 현재 위치 기준 근처)
-  const [userAddress, setUserAddress] = useState("인천광역시 남동구 구월동 (기본 위치)");
-  const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('map'); // 'map', 'list', 'report', 'community'
-  const [selectedToilet, setSelectedToilet] = useState(null);
-  const [searchQuery, setSearchQuery] = useState('');
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>화장실 어디고? (WhereIsToilet)</title>
   
-  // 필터 상태
-  const [filters, setFilters] = useState({
-    unisex: false,      // 남녀공용 여부 (false면 분리형만 보기)
-    paper: false,       // 휴지 구비
-    disabled: false,    // 장애인 편의시설
-    free: false,        // 비밀번호 없음(완전 개방)
-    minRating: 0        // 최소 별점
-  });
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Leaflet.js CSS (지도를 그리기 위한 라이브러리) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  
+  <!-- Lucide Icons (아름다운 현대적인 아이콘 패키지) -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  
+  <style>
+    /* 지도 영역 크기 및 스크롤바 커스텀 */
+    #toilet-map {
+      width: 100%;
+      height: 100%;
+    }
+    .scrollbar-none::-webkit-scrollbar {
+      display: none;
+    }
+    .scrollbar-none {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* 모바일 가상 기기 느낌의 레이아웃 고정 */
+    body {
+      background-color: #f1f5f9;
+    }
+    
+    /* 사용자 위치 마커 커스텀 애니메이션 */
+    .custom-user-marker {
+      background: none;
+      border: none;
+    }
+    
+    /* 애니메이션 효과 */
+    @keyframes slideUp {
+      from { transform: translateY(100%); }
+      to { transform: translateY(0); }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.3s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="flex justify-center items-center min-h-screen">
 
-  // 초기 화장실 목업 데이터 (사용자 주변에 가상으로 배치)
-  const [toilets, setToilets] = useState([
-    {
-      id: 1,
-      name: "구월동 중앙공원 개방화장실",
-      lat: 37.4582,
-      lng: 126.7045,
-      address: "인천 남동구 예술로 226",
-      type: "공공화장실",
-      unisex: false,
-      paper: true,
-      disabled: true,
-      free: true,
-      rating: 4.5,
-      reviews: [
-        { id: 101, user: "급똥러", rating: 5, comment: "공원 안이라 깨끗하고 휴지도 넉넉해요! 완전 구세주였습니다.", date: "2026-05-18" },
-        { id: 102, user: "프로산책러", rating: 4, comment: "사람이 좀 많지만 관리 상태가 전반적으로 훌륭합니다.", date: "2026-05-15" }
-      ]
-    },
-    {
-      id: 2,
-      name: "스타프라자 빌딩 열린화장실",
-      lat: 37.4550,
-      lng: 126.7080,
-      address: "인천 남동구 인하로 497-5",
-      type: "민간 개방화장실",
-      unisex: false,
-      paper: true,
-      disabled: false,
-      free: false, // 비밀번호 필요
-      password: "★1234*",
-      rating: 3.8,
-      reviews: [
-        { id: 201, user: "살려줘", rating: 4, comment: "상가 2층에 있고 비밀번호 도어락 걸려있어요. 비번은 ★1234* 입니다. 관리 잘 됨.", date: "2026-05-19" }
-      ]
-    },
-    {
-      id: 3,
-      name: "예술회관역 지하철 상가 화장실",
-      lat: 37.4570,
-      lng: 126.7018,
-      address: "인천 남동구 예술로 지하 172",
-      type: "공공화장실",
-      unisex: true, // 남녀공용
+  <!-- 앱 컨테이너 (최대 가로 448px의 스마트폰 뷰포트 레이아웃) -->
+  <div id="app" class="flex flex-col h-[100vh] w-full max-w-md bg-slate-50 shadow-2xl overflow-hidden relative font-sans text-slate-800">
+    
+    <!-- 1. 상단 안심 헤더 -->
+    <header class="bg-gradient-to-r from-indigo-600 to-indigo-800 text-white px-4 pt-4 pb-3 shadow-md z-[1000]">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center space-x-2">
+          <span class="text-2xl">🚽</span>
+          <h1 class="text-xl font-black tracking-tight">
+            화장실 어디고<span class="text-amber-300">?</span>
+          </h1>
+        </div>
+        <span class="bg-rose-500 text-[10px] font-extrabold uppercase px-2 py-1 rounded-full animate-pulse shadow-sm">
+          EMERGENCY READY
+        </span>
+      </div>
+
+      <!-- 내 위치 위젯 -->
+      <div class="bg-indigo-900/40 rounded-lg p-2 flex items-center justify-between text-xs backdrop-blur-sm border border-indigo-500/30">
+        <div class="flex items-center space-x-1.5 min-w-0">
+          <i data-lucide="map-pin" class="h-4 w-4 text-amber-300 shrink-0"></i>
+          <span id="user-address-text" class="truncate text-indigo-100 font-medium">
+            인천광역시 남동구 구월동 (기본 위치)
+          </span>
+        </div>
+        <button 
+          id="btn-gps"
+          class="bg-indigo-500 hover:bg-indigo-400 text-white px-2 py-1 rounded font-bold transition-all shrink-0 ml-1 flex items-center space-x-1 active:scale-95"
+          title="현재 GPS 위치 가져오기"
+        >
+          <span class="text-[10px]">GPS 수신</span>
+        </button>
+      </div>
+
+      <!-- 목적지/주소 검색창 -->
+      <form id="search-form" class="mt-3 flex gap-1">
+        <input
+          id="search-input"
+          type="text"
+          placeholder="동네 또는 역이름 검색 (예: 서울역, 강남역, 부평역)"
+          class="flex-1 bg-white text-slate-900 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-amber-400 focus:outline-none placeholder-slate-400 font-medium shadow-inner"
+        />
+        <button 
+          type="submit" 
+          class="bg-amber-400 hover:bg-amber-300 text-indigo-950 font-bold text-xs px-3 rounded-lg transition-all active:scale-95"
+        >
+          이동
+        </button>
+      </form>
+    </header>
+
+    <!-- 2. 원클릭 비상 호출 및 조건 필터 바 -->
+    <section class="bg-white border-b border-slate-200 px-3 py-2 z-[999] shadow-sm flex items-center justify-between flex-wrap gap-2">
+      <button 
+        id="btn-find-nearest"
+        class="w-full bg-gradient-to-r from-rose-500 to-red-600 text-white py-2 px-3 rounded-lg font-black text-xs shadow-md shadow-red-100 flex items-center justify-center space-x-1 hover:brightness-110 active:scale-98 transition-all"
+      >
+        <span>🚨</span>
+        <span>가장 가까운 화장실 바로 찾기</span>
+      </button>
+
+      <!-- 조건 검색 필터 버튼 그룹 -->
+      <div class="flex items-center space-x-1 overflow-x-auto py-1 scrollbar-none w-full">
+        <button 
+          id="filter-unisex"
+          class="filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+        >
+          🚻 남녀분리형만
+        </button>
+        <button 
+          id="filter-paper"
+          class="filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+        >
+          🧻 휴지있음
+        </button>
+        <button 
+          id="filter-disabled"
+          class="filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+        >
+          ♿ 장애인시설
+        </button>
+        <button 
+          id="filter-free"
+          class="filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+        >
+          🔓 도어락없음
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. 메인 콘텐츠 영역 -->
+    <main class="flex-1 relative overflow-y-auto min-h-0">
+      
+      <!-- 탭 1: 지도 모드 영역 -->
+      <div id="tab-map-container" class="h-full flex flex-col relative">
+        <div id="toilet-map" class="w-full flex-1 z-0"></div>
+        
+        <!-- 내비게이션 진행 안내 바 (기본 숨김) -->
+        <div id="nav-guide-bar" class="hidden absolute top-2 left-2 right-2 bg-pink-600 text-white rounded-lg p-2 shadow-lg z-[1000] flex items-center justify-between text-xs font-bold animate-bounce">
+          <div class="flex items-center space-x-1.5">
+            <span>🧭</span>
+            <span id="nav-guide-text">도보 경로 안내 중...</span>
+          </div>
+          <button 
+            id="btn-stop-nav"
+            class="bg-black/30 hover:bg-black/50 px-2 py-0.5 rounded text-[10px]"
+          >
+            안내 종료
+          </button>
+        </div>
+
+        <!-- 지도 하단 선택된 화장실 정보 상세 패널 (기본 숨김) -->
+        <div id="selected-toilet-panel" class="hidden absolute bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-4 shadow-2xl z-[1001] animate-slide-up max-h-[70%] overflow-y-auto">
+          <div class="flex justify-between items-start mb-2">
+            <div>
+              <div class="flex items-center space-x-1.5">
+                <span id="info-type" class="bg-indigo-100 text-indigo-800 text-[10px] font-extrabold px-1.5 py-0.5 rounded">
+                  공공화장실
+                </span>
+                <span class="text-amber-500 font-bold text-xs flex items-center">
+                  ★ <span id="info-rating">4.5</span>
+                </span>
+              </div>
+              <h3 id="info-name" class="font-extrabold text-base text-slate-900 mt-1">구월동 화장실</h3>
+              <p id="info-address" class="text-xs text-slate-500 mt-0.5">인천 남동구 예술로</p>
+            </div>
+            <button id="btn-close-panel" class="text-slate-400 hover:text-slate-600 font-bold text-sm p-1">
+              ✕
+            </button>
+          </div>
+
+          <!-- 주요 사양 체크 뱃지들 -->
+          <div class="flex flex-wrap gap-1.5 my-3">
+            <span id="badge-unisex" class="text-[10px] font-bold px-2 py-1 rounded"></span>
+            <span id="badge-paper" class="text-[10px] font-bold px-2 py-1 rounded"></span>
+            <span id="badge-disabled" class="text-[10px] font-bold px-2 py-1 rounded"></span>
+            <span id="badge-free" class="text-[10px] font-bold px-2 py-1 rounded"></span>
+          </div>
+
+          <!-- 행동 버튼 그룹 -->
+          <div class="flex space-x-2 pt-1 border-t border-slate-100">
+            <button 
+              id="btn-route"
+              class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-2 px-3 rounded-lg shadow transition-all active:scale-98 flex items-center justify-center space-x-1"
+            >
+              <span>👣</span>
+              <span>도보 최단경로 길찾기</span>
+            </button>
+            <button 
+              id="btn-scroll-review"
+              class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-3 rounded-lg transition-all"
+            >
+              💬 리뷰 확인
+            </button>
+          </div>
+
+          <!-- 리뷰 게시판 영역 -->
+          <div id="review-section" class="mt-4 pt-3 border-t border-slate-100">
+            <h4 class="font-extrabold text-xs text-slate-800 mb-2">실시간 상태 리뷰</h4>
+            
+            <form id="review-form" class="mb-3 flex items-center gap-1">
+              <select 
+                id="review-rating-select"
+                class="bg-slate-100 text-slate-800 border-none rounded text-xs p-1 focus:ring-1 focus:ring-indigo-500 font-bold"
+              >
+                <option value="5">★ 5</option>
+                <option value="4">★ 4</option>
+                <option value="3">★ 3</option>
+                <option value="2">★ 2</option>
+                <option value="1">★ 1</option>
+              </select>
+              <input 
+                id="review-comment-input"
+                type="text" 
+                placeholder="화장실 사용 팁을 작성해 주세요." 
+                required
+                class="flex-1 bg-slate-50 text-slate-800 rounded border border-slate-200 px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 placeholder-slate-400"
+              />
+              <button type="submit" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xs px-2.5 py-1.5 rounded transition-all shrink-0">
+                등록
+              </button>
+            </form>
+
+            <div id="review-list" class="space-y-2 max-h-40 overflow-y-auto">
+              <!-- JS에서 동적으로 리뷰가 생성됨 -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 탭 2: 리스트 뷰 영역 (기본 숨김) -->
+      <div id="tab-list-container" class="hidden p-4">
+        <div class="flex justify-between items-center mb-4">
+          <h2 class="font-black text-lg text-slate-950">내 주변 화장실 리스트</h2>
+          <span id="total-count-badge" class="text-xs text-indigo-600 font-bold bg-indigo-50 px-2 py-1 rounded-full">
+            총 5개 운영 중
+          </span>
+        </div>
+        <div id="toilet-list-target" class="space-y-3">
+          <!-- 동적으로 화장실 아이템 배치 -->
+        </div>
+      </div>
+
+      <!-- 탭 3: 화장실 제보 영역 (기본 숨김) -->
+      <div id="tab-report-container" class="hidden p-4">
+        <h2 class="font-black text-lg text-slate-950 mb-1">우리 동네 화장실 제보</h2>
+        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          새롭게 알게 된 공용/민간 화장실 정보를 작성해 주시면 지도에 즉시 임시 등록됩니다.
+        </p>
+
+        <form id="report-form" class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">화장실 이름 *</label>
+            <input 
+              id="report-name"
+              type="text" 
+              placeholder="예: 현대타워 1층 개방화장실" 
+              required
+              class="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">위치/주소 입력 *</label>
+            <input 
+              id="report-address"
+              type="text" 
+              placeholder="예: 인천광역시 남동구 구월로 120" 
+              required
+              class="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">화장실 분류</label>
+            <select 
+              id="report-type"
+              class="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            >
+              <option value="공공화장실">공공화장실 (누구나 자유이용)</option>
+              <option value="민간 개방화장실">민간 개방화장실 (상가/주유소 등)</option>
+              <option value="관공서 화장실">관공서/기타 화장실</option>
+            </select>
+          </div>
+
+          <div class="bg-slate-100 rounded-lg p-3 space-y-3">
+            <span class="text-xs font-bold text-slate-800">상세 스펙 설정</span>
+            
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-600 font-medium">남녀 화장실 구분</span>
+              <button 
+                type="button" id="rep-unisex-btn"
+                class="text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700"
+              >
+                남녀 분리형
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-600 font-medium">화장지 구비 여부</span>
+              <button 
+                type="button" id="rep-paper-btn"
+                class="text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700"
+              >
+                기본 제공
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-600 font-medium">장애인 안심 바 구비</span>
+              <button 
+                type="button" id="rep-disabled-btn"
+                class="text-xs px-3 py-1 rounded-full font-bold bg-slate-200 text-slate-500"
+              >
+                미설치
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-600 font-medium">입구 비밀번호 유무</span>
+              <button 
+                type="button" id="rep-free-btn"
+                class="text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700"
+              >
+                비밀번호 없음
+              </button>
+            </div>
+
+            <div id="rep-password-wrapper" class="hidden">
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5">화장실 도어락 비번</label>
+              <input 
+                id="report-password"
+                type="text" 
+                placeholder="예: *1234#" 
+                class="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-1.5 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button 
+            type="submit"
+            class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs py-3 rounded-lg shadow-md transition-all active:scale-98"
+          >
+            지도에 즉시 제보 등록하기
+          </button>
+        </form>
+      </div>
+
+      <!-- 탭 4: 안심 대피소 커뮤니티 영역 (기본 숨김) -->
+      <div id="tab-community-container" class="hidden p-4">
+        <h2 class="font-black text-lg text-slate-950 mb-1">급똥 대피소 쉼터</h2>
+        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          과민성 대장 증후군 환우 및 장이 예민한 분들을 위한 익명 소통공간입니다.
+        </p>
+
+        <div class="bg-gradient-to-br from-indigo-50 to-blue-50 border border-indigo-100 rounded-xl p-4 mb-4">
+          <h3 class="font-extrabold text-sm text-indigo-900 flex items-center gap-1.5 mb-1">
+            <span>💡</span>
+            <span>과민성 장증후군 극복 팁</span>
+          </h3>
+          <p class="text-xs text-indigo-700 leading-relaxed font-medium">
+            1. 평소에 찬 음료나 자극적이고 매운 야식은 자제하는 것이 좋습니다.<br />
+            2. 외출 시 이 앱의 ‘도어락없음(🔓)’ 필터를 켜면 바로 도어락 없이 진입할 수 있습니다.
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <div class="bg-white border border-slate-100 rounded-xl p-3 shadow-sm">
+            <div class="flex justify-between text-[11px] text-slate-400 font-bold mb-1">
+              <span>👤 장트러블러_55</span>
+              <span>방금 전</span>
+            </div>
+            <p class="text-xs text-slate-800 leading-relaxed">
+              오늘 낯선 동네 왔는데 갑자기 식은땀 흘리고 난리도 아니었어요.. 이 앱 켜서 근처 주유소 개방화장실 비번 없는 곳 찾아서 완전 해결했습니다. 진짜 소생한 기분이에요!
+            </p>
+          </div>
+
+          <div class="bg-white border border-slate-100 rounded-xl p-3 shadow-sm">
+            <div class="flex justify-between text-[11px] text-slate-400 font-bold mb-1">
+              <span>👤 프로산책러</span>
+              <span>15분 전</span>
+            </div>
+            <p class="text-xs text-slate-800 leading-relaxed">
+              예술회관공원 화장실 관리 너무 깔끔하게 잘 되어있네요. 주말에도 휴지 잘 채워져 있어서 만족스럽게 이용했습니다.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- 4. 하단 고정 네비게이션 탭 바 -->
+    <nav class="bg-white border-t border-slate-200 py-2.5 px-3 flex justify-around items-center z-[1000] shadow-lg">
+      <button 
+        id="nav-map-btn"
+        class="tab-btn flex flex-col items-center space-y-1 transition-all text-indigo-600 scale-105"
+      >
+        <span class="text-xl">🗺️</span>
+        <span class="text-[10px] font-bold">주변 지도</span>
+      </button>
+
+      <button 
+        id="nav-list-btn"
+        class="tab-btn flex flex-col items-center space-y-1 transition-all text-slate-400 hover:text-slate-600"
+      >
+        <span class="text-xl">📋</span>
+        <span class="text-[10px] font-bold">목록 보기</span>
+      </button>
+
+      <button 
+        id="nav-report-btn"
+        class="tab-btn flex flex-col items-center space-y-1 transition-all text-slate-400 hover:text-slate-600"
+      >
+        <span class="text-xl">✍️</span>
+        <span class="text-[10px] font-bold">화장실 제보</span>
+      </button>
+
+      <button 
+        id="nav-community-btn"
+        class="tab-btn flex flex-col items-center space-y-1 transition-all text-slate-400 hover:text-slate-600"
+      >
+        <span class="text-xl">💬</span>
+        <span class="text-[10px] font-bold">대피소 쉼터</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Leaflet 스크립트 로드 -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    // --- 글로벌 상태 변수 ---
+    let userLocation = { lat: 37.4563, lng: 126.7052 }; // 인천 기본값
+    let map = null;
+    let markersList = [];
+    let activeTab = 'map'; // map, list, report, community
+    let selectedToilet = null;
+    let isNavigating = false;
+    let navPolyline = null;
+
+    // 필터 조건 상태
+    const filters = {
+      unisex: false, // true 시 unisex 가 false(분리형)인 곳만 표시
       paper: false,
-      disabled: true,
-      free: true,
-      rating: 3.2,
-      reviews: [
-        { id: 301, user: "길가다갑자기", rating: 3, comment: "공용이라 조금 민망하지만 청결도는 나쁘지 않음. 휴지 없으니 미리 챙기세요!", date: "2026-05-12" }
-      ]
-    },
-    {
-      id: 4,
-      name: "남동구청 주민센터 화장실",
-      lat: 37.4535,
-      lng: 126.7030,
-      address: "인천 남동구 주안로 231",
-      type: "관공서 화장실",
+      disabled: false,
+      free: false
+    };
+
+    // 화장실 데이터셋
+    let toilets = [
+      {
+        id: 1,
+        name: "구월동 중앙공원 개방화장실",
+        lat: 37.4582,
+        lng: 126.7045,
+        address: "인천 남동구 예술로 226",
+        type: "공공화장실",
+        unisex: false,
+        paper: true,
+        disabled: true,
+        free: true,
+        rating: 4.5,
+        reviews: [
+          { id: 101, user: "급똥러", rating: 5, comment: "공원 안이라 깨끗하고 휴지도 넉넉해요! 완전 구세주였습니다.", date: "2026-05-18" },
+          { id: 102, user: "프로산책러", rating: 4, comment: "사람이 좀 많지만 관리 상태가 전반적으로 훌륭합니다.", date: "2026-05-15" }
+        ]
+      },
+      {
+        id: 2,
+        name: "스타프라자 빌딩 열린화장실",
+        lat: 37.4550,
+        lng: 126.7080,
+        address: "인천 남동구 인하로 497-5",
+        type: "민간 개방화장실",
+        unisex: false,
+        paper: true,
+        disabled: false,
+        free: false,
+        password: "★1234*",
+        rating: 3.8,
+        reviews: [
+          { id: 201, user: "살려줘", rating: 4, comment: "상가 2층에 있고 비밀번호 도어락 걸려있어요. 비번은 ★1234* 입니다. 관리 잘 됨.", date: "2026-05-19" }
+        ]
+      },
+      {
+        id: 3,
+        name: "예술회관역 지하철 상가 화장실",
+        lat: 37.4570,
+        lng: 126.7018,
+        address: "인천 남동구 예술로 지하 172",
+        type: "공공화장실",
+        unisex: true,
+        paper: false,
+        disabled: true,
+        free: true,
+        rating: 3.2,
+        reviews: [
+          { id: 301, user: "길가다갑자기", rating: 3, comment: "공용이라 조금 민망하지만 청결도는 나쁘지 않음. 휴지 없으니 미리 챙기세요!", date: "2026-05-12" }
+        ]
+      },
+      {
+        id: 4,
+        name: "남동구청 주민센터 화장실",
+        lat: 37.4535,
+        lng: 126.7030,
+        address: "인천 남동구 주안로 231",
+        type: "관공서 화장실",
+        unisex: false,
+        paper: true,
+        disabled: true,
+        free: true,
+        rating: 4.8,
+        reviews: [
+          { id: 401, user: "공무원감사", rating: 5, comment: "관공서라 에어컨 빵빵하고 엄청 쾌적합니다. 장애인 화장실도 완벽 구비!", date: "2026-05-19" }
+        ]
+      },
+      {
+        id: 5,
+        name: "푸른솔 주유소 개방화장실",
+        lat: 37.4601,
+        lng: 126.7071,
+        address: "인천 남동구 남동대로 788",
+        type: "민간 개방화장실",
+        unisex: true,
+        paper: true,
+        disabled: false,
+        free: true,
+        rating: 3.0,
+        reviews: [
+          { id: 501, user: "운전기사", rating: 3, comment: "주유소 구석에 있음. 급할 때 쓸만하지만 청결도는 보통입니다.", date: "2026-05-09" }
+        ]
+      }
+    ];
+
+    // 제보 등록에 활용할 토글 버튼 스펙 상태
+    const reportSpec = {
       unisex: false,
       paper: true,
-      disabled: true,
-      free: true,
-      rating: 4.8,
-      reviews: [
-        { id: 401, user: "공무원감사", rating: 5, comment: "관공서라 에어컨 빵빵하고 엄청 쾌적합니다. 장애인 화장실도 완벽 구비!", date: "2026-05-19" }
-      ]
-    },
-    {
-      id: 5,
-      name: "푸른솔 주유소 개방화장실",
-      lat: 37.4601,
-      lng: 126.7071,
-      address: "인천 남동구 남동대로 788",
-      type: "민간 개방화장실",
-      unisex: true,
-      paper: true,
       disabled: false,
-      free: true,
-      rating: 3.0,
-      reviews: [
-        { id: 501, user: "운전기사", rating: 3, comment: "주유소 구석에 있음. 급할 때 쓸만하지만 청결도는 보통입니다.", date: "2026-05-09" }
-      ]
-    }
-  ]);
-
-  // 새로운 제보 등록 상태
-  const [newReport, setNewReport] = useState({
-    name: '',
-    address: '',
-    type: '공공화장실',
-    unisex: false,
-    paper: true,
-    disabled: false,
-    free: true,
-    password: ''
-  });
-
-  // 새로운 리뷰 등록 상태
-  const [newReviewText, setNewReviewText] = useState('');
-  const [newReviewRating, setNewReviewRating] = useState(5);
-
-  // 내비게이션 상태
-  const [navigationPath, setNavigationPath] = useState(null);
-  const [navStepIndex, setNavStepIndex] = useState(0);
-  const [isNavigating, setIsNavigating] = useState(false);
-
-  // Leaflet 지도 인스턴스 참조
-  const mapRef = useRef(null);
-  const mapContainerId = "toilet-map";
-  const markersRef = useRef([]);
-
-  // Geolocation API로 사용자 실제 위치 가져오기
-  const getGeoLocation = () => {
-    setLoading(true);
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const lat = position.coords.latitude;
-          const lng = position.coords.longitude;
-          setUserLocation({ lat, lng });
-          setUserAddress("실시간 현재 위치 (GPS 연동 완료)");
-          
-          // 사용자의 실제 위치 기준 반경에 가상 화장실 추가 배치 (테스트 편의성)
-          generateToiletsAround(lat, lng);
-          setLoading(false);
-          
-          if (mapRef.current) {
-            mapRef.current.setView([lat, lng], 16);
-          }
-        },
-        (error) => {
-          console.error("Error getting location: ", error);
-          setUserAddress("위치 권한을 거부하셨거나 탐색에 실패해 기본 위치로 지정되었습니다.");
-          setLoading(false);
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    } else {
-      setUserAddress("이 브라우저는 GPS 위치정보를 지원하지 않습니다.");
-      setLoading(false);
-    }
-  };
-
-  // 사용자 위치 근처로 화장실 데이터 동적 재생성 (시뮬레이션 극대화)
-  const generateToiletsAround = (lat, lng) => {
-    const names = ["안전 개방화장실", "상가 공용화장실", "지하철역 화장실", "근린공원 화장실", "지자체 안심화장실"];
-    const types = ["공공화장실", "민간 개방화장실", "관공서 화장실"];
-    
-    const generated = Array.from({ length: 5 }, (_, i) => {
-      // 대략 100m ~ 500m 이내 무작위 분포
-      const offsetLat = (Math.random() - 0.5) * 0.008;
-      const offsetLng = (Math.random() - 0.5) * 0.008;
-      const rName = names[i % names.length];
-      const rType = types[i % types.length];
-      const isFree = Math.random() > 0.4;
-
-      return {
-        id: Date.now() + i,
-        name: `내 주변 ${rName} ${i + 1}호점`,
-        lat: lat + offsetLat,
-        lng: lng + offsetLng,
-        address: `현재 위치 기준 약 ${(100 + i * 115)}m 근처`,
-        type: rType,
-        unisex: Math.random() > 0.6,
-        paper: Math.random() > 0.3,
-        disabled: Math.random() > 0.5,
-        free: isFree,
-        password: isFree ? "" : "★2026*",
-        rating: parseFloat((3.5 + Math.random() * 1.5).toFixed(1)),
-        reviews: [
-          { id: Date.now() + 10 + i, user: "안심이", rating: 4, comment: "급했는데 유용하게 썼습니다. 괜찮은 편입니다.", date: "2026-05-19" }
-        ]
-      };
-    });
-    setToilets(generated);
-  };
-
-  // 수동 위치 설정 (주요 랜드마크 검색 시뮬레이션용)
-  const handleLocationSearch = (e) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    
-    // 간단 가상 지오코딩 딕셔너리
-    const places = {
-      "서울역": { lat: 37.5547, lng: 126.9706, addr: "서울특별시 중구 한강대로 405" },
-      "강남역": { lat: 37.4979, lng: 127.0276, addr: "서울특별시 강남구 강남대로 396" },
-      "홍대입구역": { lat: 37.5575, lng: 126.9244, addr: "서울특별시 마포구 양화로 160" },
-      "부산역": { lat: 35.1152, lng: 129.0422, addr: "부산광역시 동구 중앙대로 206" },
-      "부평역": { lat: 37.4895, lng: 126.7241, addr: "인천광역시 부평구 광장로 16" }
+      free: true
     };
 
-    const found = Object.keys(places).find(key => searchQuery.includes(key) || key.includes(searchQuery));
+    // --- DOM 엘리먼트 캐싱 ---
+    const userAddressText = document.getElementById('user-address-text');
+    const searchForm = document.getElementById('search-form');
+    const searchInput = document.getElementById('search-input');
+    const btnGps = document.getElementById('btn-gps');
     
-    if (found) {
-      const loc = places[found];
-      setUserLocation({ lat: loc.lat, lng: loc.lng });
-      setUserAddress(`${found} (${loc.addr})`);
-      generateToiletsAround(loc.lat, loc.lng);
-      if (mapRef.current) {
-        mapRef.current.setView([loc.lat, loc.lng], 16);
-      }
-    } else {
-      // 검색어가 위 목록에 없을 때, 사용자 주변에 임의의 신규 화장실 검색창 역할 시뮬레이션
-      const randomLat = userLocation.lat + (Math.random() - 0.5) * 0.005;
-      const randomLng = userLocation.lng + (Math.random() - 0.5) * 0.005;
-      setUserLocation({ lat: randomLat, lng: randomLng });
-      setUserAddress(`검색된 위치: ${searchQuery} 주변`);
-      generateToiletsAround(randomLat, randomLng);
-      if (mapRef.current) {
-        mapRef.current.setView([randomLat, randomLng], 16);
-      }
+    const filterUnisex = document.getElementById('filter-unisex');
+    const filterPaper = document.getElementById('filter-paper');
+    const filterDisabled = document.getElementById('filter-disabled');
+    const filterFree = document.getElementById('filter-free');
+    const btnFindNearest = document.getElementById('btn-find-nearest');
+
+    // 탭 영역
+    const tabMapContainer = document.getElementById('tab-map-container');
+    const tabListContainer = document.getElementById('tab-list-container');
+    const tabReportContainer = document.getElementById('tab-report-container');
+    const tabCommunityContainer = document.getElementById('tab-community-container');
+
+    // 하단 탭 버튼들
+    const navMapBtn = document.getElementById('nav-map-btn');
+    const navListBtn = document.getElementById('nav-list-btn');
+    const navReportBtn = document.getElementById('nav-report-btn');
+    const navCommunityBtn = document.getElementById('nav-community-btn');
+
+    // 상세 판넬 관련
+    const selectedToiletPanel = document.getElementById('selected-toilet-panel');
+    const btnClosePanel = document.getElementById('btn-close-panel');
+    const infoType = document.getElementById('info-type');
+    const infoRating = document.getElementById('info-rating');
+    const infoName = document.getElementById('info-name');
+    const infoAddress = document.getElementById('info-address');
+    const badgeUnisex = document.getElementById('badge-unisex');
+    const badgePaper = document.getElementById('badge-paper');
+    const badgeDisabled = document.getElementById('badge-disabled');
+    const badgeFree = document.getElementById('badge-free');
+    const btnRoute = document.getElementById('btn-route');
+    const btnScrollReview = document.getElementById('btn-scroll-review');
+    const reviewForm = document.getElementById('review-form');
+    const reviewRatingSelect = document.getElementById('review-rating-select');
+    const reviewCommentInput = document.getElementById('review-comment-input');
+    const reviewList = document.getElementById('review-list');
+
+    // 리스트 및 제보 영역
+    const toiletListTarget = document.getElementById('toilet-list-target');
+    const totalCountBadge = document.getElementById('total-count-badge');
+    
+    const reportForm = document.getElementById('report-form');
+    const reportName = document.getElementById('report-name');
+    const reportAddress = document.getElementById('report-address');
+    const reportType = document.getElementById('report-type');
+    const repUnisexBtn = document.getElementById('rep-unisex-btn');
+    const repPaperBtn = document.getElementById('rep-paper-btn');
+    const repDisabledBtn = document.getElementById('rep-disabled-btn');
+    const repFreeBtn = document.getElementById('rep-free-btn');
+    const repPasswordWrapper = document.getElementById('rep-password-wrapper');
+    const reportPassword = document.getElementById('report-password');
+
+    // 경로 가이드 바 관련
+    const navGuideBar = document.getElementById('nav-guide-bar');
+    const navGuideText = document.getElementById('nav-guide-text');
+    const btnStopNav = document.getElementById('btn-stop-nav');
+
+
+    // --- 지도 초기화 및 마커 배치 ---
+    function initMap() {
+      map = L.map('toilet-map', { zoomControl: false }).setView([userLocation.lat, userLocation.lng], 16);
+
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO'
+      }).addTo(map);
+
+      // 우측 하단 줌 버튼 배치
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+      updateMapAndMarkers();
     }
-  };
 
-  // 1. Leaflet 지도 및 리소스 로드 초기화
-  useEffect(() => {
-    // Leaflet 스타일시트 주입
-    if (!document.getElementById('leaflet-css')) {
-      const link = document.createElement('link');
-      link.id = 'leaflet-css';
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(link);
+    // 필터링 적용된 화장실 데이터 목록
+    function getFilteredToilets() {
+      return toilets.filter(t => {
+        if (filters.unisex && t.unisex) return false; // 체크 시 분리형만 남김
+        if (filters.paper && !t.paper) return false;
+        if (filters.disabled && !t.disabled) return false;
+        if (filters.free && !t.free) return false;
+        return true;
+      });
     }
 
-    // Leaflet 스크립트 주입
-    if (!window.L) {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-      script.async = true;
-      script.onload = () => {
-        initMap();
-      };
-      document.head.appendChild(script);
-    } else {
-      initMap();
-    }
+    // 마커 데이터 일괄 새로고침
+    function updateMapAndMarkers() {
+      if (!map) return;
 
-    return () => {
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-    };
-  }, []);
+      // 이전 마커 전체 제거
+      markersList.forEach(m => m.remove());
+      markersList = [];
 
-  // 지도 인스턴스 생성
-  const initMap = () => {
-    if (mapRef.current || !window.L) return;
-
-    // 지도 생성 및 설정
-    const map = window.L.map(mapContainerId, {
-      zoomControl: false // 커스텀 줌 버튼 배치를 위해 기본 줌 삭제
-    }).setView([userLocation.lat, userLocation.lng], 16);
-
-    window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-    }).addTo(map);
-
-    // 우측 하단 줌 컨트롤 추가
-    window.L.control.zoom({
-      position: 'bottomright'
-    }).addTo(map);
-
-    mapRef.current = map;
-    updateMapMarkers();
-  };
-
-  // 2. 위치나 화장실 목록 변경 시 마커 재배치
-  useEffect(() => {
-    updateMapMarkers();
-  }, [userLocation, toilets, filters]);
-
-  // 마커 업데이트 함수
-  const updateMapMarkers = () => {
-    if (!mapRef.current || !window.L) return;
-
-    // 기존 마커 전체 삭제
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
-
-    // 1) 내 위치 마커 생성 (보라색/파란색 유니크 핀)
-    const myIcon = window.L.divIcon({
-      className: 'custom-user-marker',
-      html: `
+      // 1) 사용자 내 위치 마커 생성
+      const userHtml = `
         <div class="relative flex items-center justify-center">
           <span class="animate-ping absolute inline-flex h-8 w-8 rounded-full bg-blue-400 opacity-75"></span>
           <div class="relative rounded-full h-5 w-5 bg-blue-600 border-2 border-white shadow-lg flex items-center justify-center">
             <div class="h-2 w-2 rounded-full bg-white"></div>
           </div>
         </div>
-      `,
-      iconSize: [32, 32],
-      iconAnchor: [16, 16]
-    });
+      `;
+      const userIcon = L.divIcon({
+        className: 'custom-user-marker',
+        html: userHtml,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
 
-    const userMarker = window.L.marker([userLocation.lat, userLocation.lng], { icon: myIcon })
-      .addTo(mapRef.current)
-      .bindPopup(`<div class="font-semibold text-xs">내 현재 위치</div>`);
-    markersRef.current.push(userMarker);
+      const userMarker = L.marker([userLocation.lat, userLocation.lng], { icon: userIcon }).addTo(map);
+      userMarker.bindPopup('<div class="font-bold text-xs">내 현재 위치</div>');
+      markersList.push(userMarker);
 
-    // 2) 필터링된 화장실 목록 마커 생성
-    const filteredToilets = getFilteredToilets();
-    filteredToilets.forEach(toilet => {
-      const isSelected = selectedToilet && selectedToilet.id === toilet.id;
-      
-      const toiletIcon = window.L.divIcon({
-        className: 'custom-toilet-marker',
-        html: `
+      // 2) 화장실 마커 생성
+      const currentList = getFilteredToilets();
+      currentList.forEach(toilet => {
+        const isSelected = selectedToilet && selectedToilet.id === toilet.id;
+        
+        const pinColor = isSelected ? 'bg-red-500 scale-110 border-2 border-white' : 'bg-indigo-600';
+        
+        const toiletHtml = `
           <div class="flex flex-col items-center">
-            <div class="flex items-center justify-center w-9 h-9 rounded-full shadow-md transition-all duration-300 ${
-              isSelected ? 'bg-red-500 scale-125 border-2 border-white ring-4 ring-red-100' : 'bg-indigo-600 hover:bg-indigo-700'
-            }">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-5 h-5 text-white" stroke-width="2.5">
+            <div class="flex items-center justify-center w-8 h-8 rounded-full shadow-md text-white transition-all duration-300 ${pinColor}">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-4 h-4" stroke-width="2.5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
               </svg>
             </div>
             <div class="bg-white/95 px-1.5 py-0.5 rounded shadow text-[9px] font-bold border border-gray-200 mt-1 whitespace-nowrap text-gray-800">
-              ${toilet.name.length > 8 ? toilet.name.slice(0, 8) + '..' : toilet.name}
+              ${toilet.name.length > 7 ? toilet.name.slice(0, 7) + '..' : toilet.name}
             </div>
           </div>
-        `,
-        iconSize: [40, 50],
-        iconAnchor: [20, 36]
-      });
+        `;
 
-      const marker = window.L.marker([toilet.lat, toilet.lng], { icon: toiletIcon })
-        .addTo(mapRef.current)
-        .on('click', () => {
-          setSelectedToilet(toilet);
-          // 내비게이션 초기화
-          setIsNavigating(false);
-          setNavigationPath(null);
+        const toiletIcon = L.divIcon({
+          className: 'custom-toilet-marker',
+          html: toiletHtml,
+          iconSize: [40, 50],
+          iconAnchor: [20, 32]
         });
 
-      markersRef.current.push(marker);
-    });
-  };
-
-  // 필터 통과 로직
-  const getFilteredToilets = () => {
-    return toilets.filter(t => {
-      if (filters.unisex && t.unisex) return false; // unisex 필터 체크 시: 공용이 아닌 곳(즉 분리형)만 보기
-      if (filters.paper && !t.paper) return false;
-      if (filters.disabled && !t.disabled) return false;
-      if (filters.free && !t.free) return false;
-      if (t.rating < filters.minRating) return false;
-      return true;
-    });
-  };
-
-  // 두 좌표 간 거리 계산 (Haversine 공식, 미터 단위 반환)
-  const getDistance = (lat1, lon1, lat2, lon2) => {
-    const R = 6371e3; // Earth radius in meters
-    const phi1 = lat1 * Math.PI / 180;
-    const phi2 = lat2 * Math.PI / 180;
-    const deltaPhi = (lat2 - lat1) * Math.PI / 180;
-    const deltaLambda = (lon2 - lon1) * Math.PI / 180;
-
-    const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-              Math.cos(phi1) * Math.cos(phi2) *
-              Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-    return Math.round(R * c);
-  };
-
-  // 가장 가까운 화장실 바로 찾기 (기획 핵심 기능 ③)
-  const findNearestToilet = () => {
-    const filtered = getFilteredToilets();
-    if (filtered.length === 0) {
-      alert("현재 필터 조건에 부합하는 화장실이 주변에 없습니다. 필터를 해제해보세요.");
-      return;
-    }
-
-    let nearest = filtered[0];
-    let minDistance = getDistance(userLocation.lat, userLocation.lng, nearest.lat, nearest.lng);
-
-    for (let i = 1; i < filtered.length; i++) {
-      const dist = getDistance(userLocation.lat, userLocation.lng, filtered[i].lat, filtered[i].lng);
-      if (dist < minDistance) {
-        minDistance = dist;
-        nearest = filtered[i];
-      }
-    }
-
-    setSelectedToilet(nearest);
-    setActiveTab('map');
-    if (mapRef.current) {
-      mapRef.current.setView([nearest.lat, nearest.lng], 17);
-    }
-  };
-
-  // 3. 최단 거리 도보 내비게이션 생성 시뮬레이션 (모듈 3)
-  const startNavigation = (toilet) => {
-    if (!mapRef.current || !window.L) return;
-
-    setIsNavigating(true);
-    
-    // 단순 직선이 아닌 골목길 우회 도보 경로처럼 보이게 중간 경유지 2개 자동 생성
-    const midLat1 = userLocation.lat + (toilet.lat - userLocation.lat) * 0.4 + (Math.random() - 0.5) * 0.0005;
-    const midLng1 = userLocation.lng + (toilet.lng - userLocation.lng) * 0.3 + (Math.random() - 0.5) * 0.0005;
-
-    const midLat2 = userLocation.lat + (toilet.lat - userLocation.lat) * 0.75 + (Math.random() - 0.5) * 0.0005;
-    const midLng2 = userLocation.lng + (toilet.lng - userLocation.lng) * 0.8 + (Math.random() - 0.5) * 0.0005;
-
-    const routeCoordinates = [
-      [userLocation.lat, userLocation.lng],
-      [midLat1, midLng1],
-      [midLat2, midLng2],
-      [toilet.lat, toilet.lng]
-    ];
-
-    // 기존 경로 폴리라인 삭제
-    if (navigationPath) {
-      navigationPath.remove();
-    }
-
-    // 도보 경로 시각화 (빨간색 점선 및 가이드)
-    const polyline = window.L.polyline(routeCoordinates, {
-      color: '#ec4899', // 핑크색 안심 네비
-      weight: 6,
-      opacity: 0.8,
-      dashArray: '10, 10',
-      lineJoin: 'round'
-    }).addTo(mapRef.current);
-
-    setNavigationPath(polyline);
-    setNavStepIndex(0);
-
-    // 지도 영역을 경로가 다 보이게 바운드 조절
-    mapRef.current.fitBounds(polyline.getBounds(), { padding: [50, 50] });
-  };
-
-  // 리뷰 등록 처리 (모듈 4)
-  const handleAddReview = (e) => {
-    e.preventDefault();
-    if (!newReviewText.trim()) return;
-
-    const createdReview = {
-      id: Date.now(),
-      user: "익명의 급똥러",
-      rating: newReviewRating,
-      comment: newReviewText,
-      date: new Date().toISOString().split('T')[0]
-    };
-
-    const updatedToilets = toilets.map(t => {
-      if (t.id === selectedToilet.id) {
-        const updatedReviews = [createdReview, ...t.reviews];
-        // 평균 별점 재계산
-        const avgRating = parseFloat((updatedReviews.reduce((sum, r) => sum + r.rating, 0) / updatedReviews.length).toFixed(1));
-        return {
-          ...t,
-          reviews: updatedReviews,
-          rating: avgRating
-        };
-      }
-      return t;
-    });
-
-    setToilets(updatedToilets);
-    setSelectedToilet(updatedToilets.find(t => t.id === selectedToilet.id));
-    setNewReviewText('');
-    setNewReviewRating(5);
-  };
-
-  // 새 화장실 제보 처리 (모듈 4)
-  const handleReportToilet = (e) => {
-    e.preventDefault();
-    if (!newReport.name || !newReport.address) {
-      alert("화장실 이름과 주소를 정확히 입력해주세요!");
-      return;
-    }
-
-    // 현재 사용자 근처에 무작위 좌표로 등록 (혹은 내 위치 기준)
-    const reported = {
-      id: Date.now(),
-      name: `[제보] ${newReport.name}`,
-      lat: userLocation.lat + (Math.random() - 0.5) * 0.003,
-      lng: userLocation.lng + (Math.random() - 0.5) * 0.003,
-      address: newReport.address,
-      type: newReport.type,
-      unisex: newReport.unisex,
-      paper: newReport.paper,
-      disabled: newReport.disabled,
-      free: newReport.free,
-      password: newReport.password,
-      rating: 5.0,
-      reviews: [{ id: Date.now() + 1, user: "최초 제보자", rating: 5, comment: "직접 제보한 개방화장실입니다. 깨끗하게 사용합시다!", date: "2026-05-19" }]
-    };
-
-    setToilets([reported, ...toilets]);
-    alert("소중한 화장실 정보가 성공적으로 제보되었습니다! 지도에 즉시 반영됩니다.");
-    
-    // 폼 초기화 후 지도로 이동
-    setNewReport({
-      name: '',
-      address: '',
-      type: '공공화장실',
-      unisex: false,
-      paper: true,
-      disabled: false,
-      free: true,
-      password: ''
-    });
-    setActiveTab('map');
-    setSelectedToilet(reported);
-  };
-
-  return (
-    <div className="flex flex-col h-screen max-w-md mx-auto bg-slate-50 shadow-2xl overflow-hidden relative font-sans text-slate-800">
-      
-      {/* 1. 상단 안심 헤더 */}
-      <header className="bg-gradient-to-r from-indigo-600 to-indigo-800 text-white px-4 pt-4 pb-3 shadow-md z-10">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center space-x-2">
-            <span className="text-2xl">🚽</span>
-            <h1 className="text-xl font-black tracking-tight">
-              화장실 어디고<span className="text-amber-300">?</span>
-            </h1>
-          </div>
-          <span className="bg-rose-500 text-[10px] font-extrabold uppercase px-2 py-1 rounded-full animate-pulse shadow-sm">
-            EMERGENCY READY
-          </span>
-        </div>
-
-        {/* 내 위치 위젯 */}
-        <div className="bg-indigo-900/40 rounded-lg p-2 flex items-center justify-between text-xs backdrop-blur-sm border border-indigo-500/30">
-          <div className="flex items-center space-x-1.5 min-w-0">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-amber-300 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
-            </svg>
-            <span className="truncate text-indigo-100 font-medium">
-              {loading ? "GPS 탐색 중..." : userAddress}
-            </span>
-          </div>
-          <button 
-            onClick={getGeoLocation} 
-            className="bg-indigo-500 hover:bg-indigo-400 text-white px-2 py-1 rounded font-bold transition-all shrink-0 ml-1 flex items-center space-x-1 active:scale-95"
-            title="현재 GPS 위치 가져오기"
-          >
-            <span className="text-[10px]">GPS 수신</span>
-          </button>
-        </div>
-
-        {/* 목적지/주소 검색창 */}
-        <form onSubmit={handleLocationSearch} className="mt-3 flex gap-1">
-          <input
-            type="text"
-            placeholder="동네 이름 또는 역이름 검색 (예: 서울역, 강남역)"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="flex-1 bg-white text-slate-900 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-amber-400 focus:outline-none placeholder-slate-400 font-medium shadow-inner"
-          />
-          <button 
-            type="submit" 
-            className="bg-amber-400 hover:bg-amber-300 text-indigo-950 font-bold text-xs px-3 rounded-lg transition-all active:scale-95"
-          >
-            이동
-          </button>
-        </form>
-      </header>
-
-      {/* 2. 원클릭 구급 비상 호출 및 필터 바 */}
-      <section className="bg-white border-b border-slate-200 px-3 py-2 z-10 shadow-sm flex items-center justify-between flex-wrap gap-2">
-        <button 
-          onClick={findNearestToilet}
-          className="flex-1 bg-gradient-to-r from-rose-500 to-red-600 text-white py-2 px-3 rounded-lg font-black text-xs shadow-md shadow-red-100 flex items-center justify-center space-x-1 hover:brightness-110 active:scale-98 transition-all"
-        >
-          <span>🚨</span>
-          <span>가장 가까운 화장실 바로 찾기</span>
-        </button>
-
-        {/* 빠른 조건 필터 (슬라이더 및 태그 스타일) */}
-        <div className="flex items-center space-x-1 overflow-x-auto py-1 scrollbar-none w-full">
-          <button 
-            onClick={() => setFilters({ ...filters, unisex: !filters.unisex })}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${
-              filters.unisex 
-                ? 'bg-indigo-100 border-indigo-400 text-indigo-700' 
-                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-            }`}
-          >
-            🚻 남녀분리형만
-          </button>
-          <button 
-            onClick={() => setFilters({ ...filters, paper: !filters.paper })}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${
-              filters.paper 
-                ? 'bg-indigo-100 border-indigo-400 text-indigo-700' 
-                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-            }`}
-          >
-            🧻 휴지있음
-          </button>
-          <button 
-            onClick={() => setFilters({ ...filters, disabled: !filters.disabled })}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${
-              filters.disabled 
-                ? 'bg-indigo-100 border-indigo-400 text-indigo-700' 
-                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-            }`}
-          >
-            ♿ 장애인시설
-          </button>
-          <button 
-            onClick={() => setFilters({ ...filters, free: !filters.free })}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${
-              filters.free 
-                ? 'bg-indigo-100 border-indigo-400 text-indigo-700' 
-                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-            }`}
-          >
-            🔓 도어락없음
-          </button>
-        </div>
-      </section>
-
-      {/* 3. 메인 콘텐츠 영역 (동적 탭 렌더링) */}
-      <main className="flex-1 relative overflow-y-auto min-h-0">
+        const marker = L.marker([toilet.lat, toilet.lng], { icon: toiletIcon }).addTo(map);
         
-        {/* 탭 1: 지도 모드 */}
-        <div className={`h-full flex flex-col ${activeTab === 'map' ? 'block' : 'hidden'}`}>
-          {/* 실제 Leaflet 지도가 생성될 타겟 div */}
-          <div id={mapContainerId} className="w-full flex-1 z-0 relative">
-            {/* 내비게이션 진행중 상태 오버레이 가이드 */}
-            {isNavigating && selectedToilet && (
-              <div className="absolute top-2 left-2 right-2 bg-pink-600 text-white rounded-lg p-2 shadow-lg z-[1000] flex items-center justify-between text-xs font-bold animate-bounce">
-                <div className="flex items-center space-x-1.5">
-                  <span>🧭</span>
-                  <span>{selectedToilet.name} 도보 경로 안내 중...</span>
-                </div>
-                <button 
-                  onClick={() => {
-                    setIsNavigating(false);
-                    if (navigationPath) navigationPath.remove();
-                    setNavigationPath(null);
-                  }}
-                  className="bg-black/30 hover:bg-black/50 px-2 py-0.5 rounded text-[10px]"
-                >
-                  안내 종료
-                </button>
-              </div>
-            )}
-          </div>
+        // 클릭 시 하단 요약 모달 호출
+        marker.on('click', () => {
+          showToiletDetail(toilet);
+          stopNavigation(); // 새 마커 클릭 시 이전 안내 종료
+        });
 
-          {/* 지도 하단 선택된 화장실 요약 정보창 */}
-          {selectedToilet && (
-            <div className="bg-white border-t border-slate-200 p-4 shadow-xl z-20 animate-slide-up">
-              <div className="flex justify-between items-start mb-2">
-                <div>
-                  <div className="flex items-center space-x-1.5">
-                    <span className="bg-indigo-100 text-indigo-800 text-[10px] font-extrabold px-1.5 py-0.5 rounded">
-                      {selectedToilet.type}
-                    </span>
-                    <span className="text-amber-500 font-bold text-xs flex items-center">
-                      ★ {selectedToilet.rating}
-                    </span>
-                  </div>
-                  <h3 className="font-extrabold text-base text-slate-900 mt-1">{selectedToilet.name}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">{selectedToilet.address}</p>
-                </div>
-                <button 
-                  onClick={() => setSelectedToilet(null)}
-                  className="text-slate-400 hover:text-slate-600 font-bold text-sm"
-                >
-                  ✕
-                </button>
-              </div>
+        markersList.push(marker);
+      });
+    }
 
-              {/* 주요 인포그라피 태그 */}
-              <div className="flex flex-wrap gap-1.5 my-3">
-                <span className={`text-[10px] font-bold px-2 py-1 rounded ${selectedToilet.unisex ? 'bg-orange-50 text-orange-700' : 'bg-emerald-50 text-emerald-700'}`}>
-                  {selectedToilet.unisex ? "남녀공용" : "남녀 분리형"}
-                </span>
-                <span className={`text-[10px] font-bold px-2 py-1 rounded ${selectedToilet.paper ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-700'}`}>
-                  {selectedToilet.paper ? "🧻 휴지제공" : "⚠️ 휴지없음"}
-                </span>
-                <span className={`text-[10px] font-bold px-2 py-1 rounded ${selectedToilet.disabled ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>
-                  {selectedToilet.disabled ? "♿ 장애인 가능" : "일반형"}
-                </span>
-                <span className={`text-[10px] font-bold px-2 py-1 rounded ${selectedToilet.free ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`}>
-                  {selectedToilet.free ? "🔓 상시개방" : `🔒 비번필요: ${selectedToilet.password}`}
-                </span>
-              </div>
+    // 화장실 상세 패널 정보 렌더링
+    function showToiletDetail(toilet) {
+      selectedToilet = toilet;
+      selectedToiletPanel.classList.remove('hidden');
 
-              {/* 제어 버튼 그룹 */}
-              <div className="flex space-x-2 pt-1 border-t border-slate-100">
-                <button 
-                  onClick={() => startNavigation(selectedToilet)}
-                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-2 px-3 rounded-lg shadow transition-all active:scale-98 flex items-center justify-center space-x-1"
-                >
-                  <span>👣</span>
-                  <span>도보 최단경로 길찾기</span>
-                </button>
-                <button 
-                  onClick={() => {
-                    const el = document.getElementById('review-section');
-                    if (el) el.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 px-3 rounded-lg transition-all"
-                >
-                  💬 리뷰 ({selectedToilet.reviews.length})
-                </button>
-              </div>
+      infoType.innerText = toilet.type;
+      infoRating.innerText = toilet.rating;
+      infoName.innerText = toilet.name;
+      infoAddress.innerText = toilet.address;
 
-              {/* 리뷰 목록 토글 공간 */}
-              <div id="review-section" className="mt-4 pt-3 border-t border-slate-100 max-h-40 overflow-y-auto">
-                <h4 className="font-extrabold text-xs text-slate-800 mb-2">방문자 실시간 위생/현황 리뷰</h4>
-                
-                {/* 리뷰 입력 양식 */}
-                <form onSubmit={handleAddReview} className="mb-3 flex items-center gap-1">
-                  <select 
-                    value={newReviewRating} 
-                    onChange={(e) => setNewReviewRating(Number(e.target.value))}
-                    className="bg-slate-100 text-slate-800 border-none rounded text-xs p-1 focus:ring-1 focus:ring-indigo-500 font-bold"
-                  >
-                    <option value="5">★ 5</option>
-                    <option value="4">★ 4</option>
-                    <option value="3">★ 3</option>
-                    <option value="2">★ 2</option>
-                    <option value="1">★ 1</option>
-                  </select>
-                  <input 
-                    type="text" 
-                    placeholder="상태를 제보해주세요 (예: 휴지 있음, 잠김 등)" 
-                    value={newReviewText}
-                    onChange={(e) => setNewReviewText(e.target.value)}
-                    className="flex-1 bg-slate-50 text-slate-800 rounded border border-slate-200 px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 placeholder-slate-400"
-                  />
-                  <button type="submit" className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xs px-2.5 py-1.5 rounded transition-all active:scale-95 shrink-0">
-                    등록
-                  </button>
-                </form>
+      // 배지들 세팅
+      badgeUnisex.className = `text-[10px] font-bold px-2 py-1 rounded ${toilet.unisex ? 'bg-orange-50 text-orange-700' : 'bg-emerald-50 text-emerald-700'}`;
+      badgeUnisex.innerText = toilet.unisex ? "남녀공용" : "남녀 분리형";
 
-                {/* 실제 리뷰 리스트 */}
-                {selectedToilet.reviews.map((rev) => (
-                  <div key={rev.id} className="bg-slate-50 rounded p-2 mb-2 text-xs border border-slate-100">
-                    <div className="flex justify-between text-[10px] text-slate-400 font-semibold mb-1">
-                      <span>👤 {rev.user}</span>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-amber-500 font-bold">★ {rev.rating}</span>
-                        <span>{rev.date}</span>
-                      </div>
-                    </div>
-                    <p className="text-slate-700 leading-relaxed font-medium">{rev.comment}</p>
-                  </div>
-                ))}
-              </div>
+      badgePaper.className = `text-[10px] font-bold px-2 py-1 rounded ${toilet.paper ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-700'}`;
+      badgePaper.innerText = toilet.paper ? "🧻 휴지제공" : "⚠️ 휴지개별지참";
+
+      badgeDisabled.className = `text-[10px] font-bold px-2 py-1 rounded ${toilet.disabled ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-500'}`;
+      badgeDisabled.innerText = toilet.disabled ? "♿ 장애인 시설" : "일반형";
+
+      badgeFree.className = `text-[10px] font-bold px-2 py-1 rounded ${toilet.free ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-800'}`;
+      badgeFree.innerText = toilet.free ? "🔓 비밀번호 없음" : `🔒 비번: ${toilet.password || '정보없음'}`;
+
+      // 리뷰 목록 그리기
+      renderReviews(toilet.reviews);
+      
+      // 마커 선택 상태 붉은색으로 업데이트하기 위해 마커 다시 그림
+      updateMapAndMarkers();
+    }
+
+    // 리뷰 목록을 UI에 갱신
+    function renderReviews(reviews) {
+      reviewList.innerHTML = '';
+      if (!reviews || reviews.length === 0) {
+        reviewList.innerHTML = '<div class="text-[11px] text-slate-400 py-2">등록된 현황 리뷰가 없습니다.</div>';
+        return;
+      }
+
+      reviews.forEach(r => {
+        const item = document.createElement('div');
+        item.className = "bg-slate-50 rounded p-2 text-xs border border-slate-100";
+        item.innerHTML = `
+          <div class="flex justify-between text-[10px] text-slate-400 font-semibold mb-1">
+            <span>👤 ${r.user}</span>
+            <div class="flex items-center space-x-2">
+              <span class="text-amber-500 font-bold">★ ${r.rating}</span>
+              <span>${r.date}</span>
             </div>
-          )}
-        </div>
+          </div>
+          <p class="text-slate-700 leading-relaxed font-medium">${r.comment}</p>
+        `;
+        reviewList.appendChild(item);
+      });
+    }
 
-        {/* 탭 2: 리스트 뷰 및 상세 탐색 */}
-        <div className={`p-4 ${activeTab === 'list' ? 'block' : 'hidden'}`}>
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="font-black text-lg text-slate-950">내 주변 개방화장실 리스트</h2>
-            <span className="text-xs text-indigo-600 font-bold bg-indigo-50 px-2 py-1 rounded-full">
-              총 {getFilteredToilets().length}개 운영 중
+    // 하버사인 알고리즘을 이용한 미터 거리 계산
+    function getDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371000; 
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon/2) * Math.sin(dLon/2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return Math.round(R * c);
+    }
+
+    // --- 비상 탐색: 가장 가까운 화장실 바로 찾기 ---
+    function handleFindNearest() {
+      const activeList = getFilteredToilets();
+      if (activeList.length === 0) {
+        alert("선택하신 조건에 해당하는 화장실이 없습니다. 필터를 다르게 설정해 보세요!");
+        return;
+      }
+
+      let nearest = activeList[0];
+      let minDistance = getDistance(userLocation.lat, userLocation.lng, nearest.lat, nearest.lng);
+
+      for (let i = 1; i < activeList.length; i++) {
+        const d = getDistance(userLocation.lat, userLocation.lng, activeList[i].lat, activeList[i].lng);
+        if (d < minDistance) {
+          minDistance = d;
+          nearest = activeList[i];
+        }
+      }
+
+      // 지도 탭 활성화 후 타겟 포커싱
+      switchTab('map');
+      map.setView([nearest.lat, nearest.lng], 17);
+      showToiletDetail(nearest);
+    }
+
+    // --- 수동 장소 검색 시뮬레이션 ---
+    function handleSearch(e) {
+      e.preventDefault();
+      const query = searchInput.value.trim();
+      if (!query) return;
+
+      const landmarks = {
+        "서울역": { lat: 37.5547, lng: 126.9706, addr: "서울특별시 중구 한강대로 405" },
+        "강남역": { lat: 37.4979, lng: 127.0276, addr: "서울특별시 강남구 강남대로 396" },
+        "홍대입구역": { lat: 37.5575, lng: 126.9244, addr: "서울특별시 마포구 양화로 160" },
+        "부산역": { lat: 35.1152, lng: 129.0422, addr: "부산광역시 동구 중앙대로 206" },
+        "부평역": { lat: 37.4895, lng: 126.7241, addr: "인천광역시 부평구 광장로 16" }
+      };
+
+      const foundName = Object.keys(landmarks).find(key => query.includes(key) || key.includes(query));
+
+      if (foundName) {
+        const target = landmarks[foundName];
+        userLocation = { lat: target.lat, lng: target.lng };
+        userAddressText.innerText = `${foundName} (${target.addr})`;
+        // 주변 화장실 자동 배치 시뮬레이션
+        regenerateToiletsAround(target.lat, target.lng);
+        map.setView([target.lat, target.lng], 16);
+      } else {
+        // 일치 주소가 없는 경우 임의 배치
+        const randomLat = userLocation.lat + (Math.random() - 0.5) * 0.005;
+        const randomLng = userLocation.lng + (Math.random() - 0.5) * 0.005;
+        userLocation = { lat: randomLat, lng: randomLng };
+        userAddressText.innerText = `검색 결과: "${query}" 주변`;
+        regenerateToiletsAround(randomLat, randomLng);
+        map.setView([randomLat, randomLng], 16);
+      }
+      
+      updateMapAndMarkers();
+    }
+
+    // 검색 시 대상 좌표 주변에 화장실 5개 추가 배치
+    function regenerateToiletsAround(lat, lng) {
+      const prefix = ["현대", "우리", "골목", "안심", "중앙"];
+      const suffix = ["개방화장실", "상가 공용화장실", "관공서 열린화장실", "주유소 안심화장실", "근린 빌딩 화장실"];
+      
+      toilets = Array.from({ length: 5 }, (_, i) => {
+        const oLat = (Math.random() - 0.5) * 0.006;
+        const oLng = (Math.random() - 0.5) * 0.006;
+        return {
+          id: Date.now() + i,
+          name: `${prefix[i]} ${suffix[i]}`,
+          lat: lat + oLat,
+          lng: lng + oLng,
+          address: `현재 위치에서 대략 ${100 + (i*130)}m`,
+          type: i % 2 === 0 ? "공공화장실" : "민간 개방화장실",
+          unisex: Math.random() > 0.6,
+          paper: Math.random() > 0.3,
+          disabled: Math.random() > 0.5,
+          free: Math.random() > 0.4,
+          password: "★" + Math.floor(1000 + Math.random() * 9000),
+          rating: parseFloat((3.6 + Math.random() * 1.4).toFixed(1)),
+          reviews: [
+            { id: Date.now() + 10, user: "안심러", rating: 4, comment: "급할 때 유용하게 쓰기 좋음", date: "2026-05-19" }
+          ]
+        };
+      });
+    }
+
+    // GPS 위치 조회
+    function getGeoLocation() {
+      userAddressText.innerText = "GPS 위성 신호 수신 중...";
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+            userLocation = { lat, lng };
+            userAddressText.innerText = "현재 위치 기반 (GPS 연동 완료)";
+            regenerateToiletsAround(lat, lng);
+            map.setView([lat, lng], 16);
+            updateMapAndMarkers();
+          },
+          (error) => {
+            userAddressText.innerText = "위치 동의를 얻지 못해 기본 좌표로 진행합니다.";
+            regenerateToiletsAround(userLocation.lat, userLocation.lng);
+            updateMapAndMarkers();
+          }
+        );
+      } else {
+        userAddressText.innerText = "GPS 기능을 지원하지 않는 브라우저입니다.";
+      }
+    }
+
+    // --- 최단경로 길찾기 개시 (모듈 3) ---
+    function startNavigation(toilet) {
+      isNavigating = true;
+      navGuideBar.classList.remove('hidden');
+      navGuideText.innerText = `[${toilet.name}] 도보 안내 중...`;
+
+      // 굴곡 있는 가상의 보행 경로 좌표 생성
+      const midLat1 = userLocation.lat + (toilet.lat - userLocation.lat) * 0.35 + (Math.random() - 0.5) * 0.0004;
+      const midLng1 = userLocation.lng + (toilet.lng - userLocation.lng) * 0.4 + (Math.random() - 0.5) * 0.0004;
+      const midLat2 = userLocation.lat + (toilet.lat - userLocation.lat) * 0.7 + (Math.random() - 0.5) * 0.0004;
+      const DestructionLng2 = userLocation.lng + (toilet.lng - userLocation.lng) * 0.75 + (Math.random() - 0.5) * 0.0004;
+
+      const points = [
+        [userLocation.lat, userLocation.lng],
+        [midLat1, midLng1],
+        [midLat2, DestructionLng2],
+        [toilet.lat, toilet.lng]
+      ];
+
+      if (navPolyline) {
+        navPolyline.remove();
+      }
+
+      navPolyline = L.polyline(points, {
+        color: '#ec4899', // 러블리 핑크 톤 도보선
+        weight: 6,
+        opacity: 0.85,
+        dashArray: '12, 12',
+        lineJoin: 'round'
+      }).addTo(map);
+
+      // 전체 경로가 화면에 쏙 들어오게 지도 뷰 바운딩 맞춤
+      map.fitBounds(navPolyline.getBounds(), { padding: [60, 60] });
+    }
+
+    function stopNavigation() {
+      isNavigating = false;
+      navGuideBar.classList.add('hidden');
+      if (navPolyline) {
+        navPolyline.remove();
+        navPolyline = null;
+      }
+    }
+
+
+    // --- 탭 전환 로직 ---
+    function switchTab(tabId) {
+      activeTab = tabId;
+      
+      // 모든 컨테이너 숨기기
+      tabMapContainer.classList.add('hidden');
+      tabListContainer.classList.add('hidden');
+      tabReportContainer.classList.add('hidden');
+      tabCommunityContainer.classList.add('hidden');
+
+      // 탭 스타일 리셋
+      const tabButtons = [navMapBtn, navListBtn, navReportBtn, navCommunityBtn];
+      tabButtons.forEach(btn => {
+        btn.classList.remove('text-indigo-600', 'scale-105');
+        btn.classList.add('text-slate-400');
+      });
+
+      if (tabId === 'map') {
+        tabMapContainer.classList.remove('hidden');
+        navMapBtn.classList.add('text-indigo-600', 'scale-105');
+        navMapBtn.classList.remove('text-slate-400');
+        // Leaflet 맵 리사이즈 트리거
+        if (map) {
+          setTimeout(() => map.invalidateSize(), 100);
+        }
+      } else if (tabId === 'list') {
+        tabListContainer.classList.remove('hidden');
+        navListBtn.classList.add('text-indigo-600', 'scale-105');
+        navListBtn.classList.remove('text-slate-400');
+        renderToiletList();
+      } else if (tabId === 'report') {
+        tabReportContainer.classList.remove('hidden');
+        navReportBtn.classList.add('text-indigo-600', 'scale-105');
+        navReportBtn.classList.remove('text-slate-400');
+      } else if (tabId === 'community') {
+        tabCommunityContainer.classList.remove('hidden');
+        navCommunityBtn.classList.add('text-indigo-600', 'scale-105');
+        navCommunityBtn.classList.remove('text-slate-400');
+      }
+    }
+
+
+    // --- 리스트 뷰 그리기 (모듈 2) ---
+    function renderToiletList() {
+      toiletListTarget.innerHTML = '';
+      const list = getFilteredToilets();
+      
+      totalCountBadge.innerText = `총 ${list.length}개 운영 중`;
+
+      if (list.length === 0) {
+        toiletListTarget.innerHTML = `
+          <div class="text-center py-12 bg-white rounded-xl border border-slate-100">
+            <p class="text-xs text-slate-400">설정하신 상세 필터 조건에 부합하는 화장실이 주변에 없습니다.</p>
+          </div>
+        `;
+        return;
+      }
+
+      list.forEach(toilet => {
+        const dist = getDistance(userLocation.lat, userLocation.lng, toilet.lat, toilet.lng);
+        const card = document.createElement('div');
+        card.className = "bg-white rounded-xl p-3.5 shadow-sm border border-slate-100 hover:shadow-md transition-all cursor-pointer";
+        card.innerHTML = `
+          <div class="flex justify-between items-start">
+            <div>
+              <h3 class="font-extrabold text-sm text-slate-900">${toilet.name}</h3>
+              <p class="text-xs text-slate-400 mt-0.5">${toilet.address}</p>
+            </div>
+            <span class="bg-rose-50 text-rose-600 text-[10px] font-black px-2 py-0.5 rounded-full">
+              약 ${dist}m
             </span>
           </div>
-
-          <div className="space-y-3">
-            {getFilteredToilets().map((toilet) => {
-              const dist = getDistance(userLocation.lat, userLocation.lng, toilet.lat, toilet.lng);
-              return (
-                <div 
-                  key={toilet.id}
-                  className="bg-white rounded-xl p-3.5 shadow-sm border border-slate-100 hover:shadow-md transition-all cursor-pointer"
-                  onClick={() => {
-                    setSelectedToilet(toilet);
-                    setActiveTab('map');
-                    if (mapRef.current) {
-                      mapRef.current.setView([toilet.lat, toilet.lng], 17);
-                    }
-                  }}
-                >
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h3 className="font-extrabold text-sm text-slate-900">{toilet.name}</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">{toilet.address}</p>
-                    </div>
-                    <span className="bg-rose-50 text-rose-600 text-[10px] font-black px-2 py-0.5 rounded-full">
-                      약 {dist}m
-                    </span>
-                  </div>
-
-                  <div className="flex items-center space-x-2 mt-3 text-xs text-slate-500">
-                    <span className="text-amber-500 font-extrabold">★ {toilet.rating}</span>
-                    <span>•</span>
-                    <span>{toilet.type}</span>
-                    <span>•</span>
-                    <span className={toilet.free ? "text-emerald-600 font-bold" : "text-amber-600 font-bold"}>
-                      {toilet.free ? "상시 오픈" : "비밀번호 필수"}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+          <div class="flex items-center space-x-2 mt-3 text-xs text-slate-500">
+            <span class="text-amber-500 font-extrabold">★ ${toilet.rating}</span>
+            <span>•</span>
+            <span>${toilet.type}</span>
+            <span>•</span>
+            <span class="${toilet.free ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}">
+              ${toilet.free ? "🔓 비밀번호 없음" : "🔒 비밀번호 필요"}
+            </span>
           </div>
-        </div>
+        `;
 
-        {/* 탭 3: 신규 화장실 제보 (모듈 4) */}
-        <div className={`p-4 ${activeTab === 'report' ? 'block' : 'hidden'}`}>
-          <h2 className="font-black text-lg text-slate-950 mb-1">우리 동네 화장실 제보</h2>
-          <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-            새로 개방된 공공/민간 화장실이나 지도의 비활성화된 정보를 직접 제보해주시면 검증을 통해 실시간 지도에 즉시 표시됩니다.
-          </p>
+        // 카드 클릭 시 지도로 이동하며 세부 정보 열기
+        card.onclick = () => {
+          switchTab('map');
+          map.setView([toilet.lat, toilet.lng], 17);
+          showToiletDetail(toilet);
+        };
 
-          <form onSubmit={handleReportToilet} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">화장실 이름 *</label>
-              <input 
-                type="text" 
-                placeholder="예: 현대타워 1층 열린 화장실" 
-                required
-                value={newReport.name}
-                onChange={(e) => setNewReport({ ...newReport, name: e.target.value })}
-                className="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-              />
-            </div>
+        toiletListTarget.appendChild(card);
+      });
+    }
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">정확한 주소 또는 위치 *</label>
-              <input 
-                type="text" 
-                placeholder="예: 인천 남동구 구월로 123" 
-                required
-                value={newReport.address}
-                onChange={(e) => setNewReport({ ...newReport, address: e.target.value })}
-                className="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-              />
-            </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">화장실 구분</label>
-              <select 
-                value={newReport.type}
-                onChange={(e) => setNewReport({ ...newReport, type: e.target.value })}
-                className="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-              >
-                <option value="공공화장실">공공화장실 (누구나 사용)</option>
-                <option value="민간 개방화장실">민간 개방화장실 (주민센터 등록 상가 등)</option>
-                <option value="관공서 화장실">관공서/기타 화장실</option>
-              </select>
-            </div>
+    // --- 리뷰 작성 제출 ---
+    reviewForm.onsubmit = (e) => {
+      e.preventDefault();
+      const txt = reviewCommentInput.value.trim();
+      if (!txt || !selectedToilet) return;
 
-            <div className="bg-slate-100 rounded-lg p-3 space-y-3">
-              <span className="text-xs font-bold text-slate-800">화장실 편의 스펙 체크</span>
-              
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-600">남녀구분 여부</span>
-                <button 
-                  type="button"
-                  onClick={() => setNewReport({ ...newReport, unisex: !newReport.unisex })}
-                  className={`text-xs px-3 py-1 rounded-full font-bold transition-all ${newReport.unisex ? 'bg-orange-100 text-orange-700' : 'bg-indigo-100 text-indigo-700'}`}
-                >
-                  {newReport.unisex ? "남녀공용" : "남녀 분리형"}
-                </button>
-              </div>
+      const newRev = {
+        id: Date.now(),
+        user: "지나가던_급똥러",
+        rating: parseInt(reviewRatingSelect.value),
+        comment: txt,
+        date: new Date().toISOString().split('T')[0]
+      };
 
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-600">화장지 항시 비치 여부</span>
-                <button 
-                  type="button"
-                  onClick={() => setNewReport({ ...newReport, paper: !newReport.paper })}
-                  className={`text-xs px-3 py-1 rounded-full font-bold transition-all ${newReport.paper ? 'bg-indigo-100 text-indigo-700' : 'bg-rose-100 text-rose-700'}`}
-                >
-                  {newReport.paper ? "기본 제공" : "없음 / 개별지참"}
-                </button>
-              </div>
+      // 원본 배열 업데이트
+      toilets = toilets.map(t => {
+        if (t.id === selectedToilet.id) {
+          const uReviews = [newRev, ...t.reviews];
+          const avg = parseFloat((uReviews.reduce((sum, r) => sum + r.rating, 0) / uReviews.length).toFixed(1));
+          return { ...t, reviews: uReviews, rating: avg };
+        }
+        return t;
+      });
 
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-600">장애인 안심 바/편의시설</span>
-                <button 
-                  type="button"
-                  onClick={() => setNewReport({ ...newReport, disabled: !newReport.disabled })}
-                  className={`text-xs px-3 py-1 rounded-full font-bold transition-all ${newReport.disabled ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-500'}`}
-                >
-                  {newReport.disabled ? "있음" : "없음"}
-                </button>
-              </div>
+      // 현재 선택 오브젝트 동기화 및 폼 리셋
+      const updatedToilet = toilets.find(t => t.id === selectedToilet.id);
+      reviewCommentInput.value = '';
+      reviewRatingSelect.value = "5";
+      showToiletDetail(updatedToilet);
+    };
 
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-600">도어락 및 비밀번호 여부</span>
-                <button 
-                  type="button"
-                  onClick={() => setNewReport({ ...newReport, free: !newReport.free })}
-                  className={`text-xs px-3 py-1 rounded-full font-bold transition-all ${newReport.free ? 'bg-indigo-100 text-indigo-700' : 'bg-amber-100 text-amber-800'}`}
-                >
-                  {newReport.free ? "비밀번호 없음" : "도어락 있음"}
-                </button>
-              </div>
 
-              {!newReport.free && (
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-0.5">화장실 비밀번호 (알고 계신 경우)</label>
-                  <input 
-                    type="text" 
-                    placeholder="예: ★1234*" 
-                    value={newReport.password}
-                    onChange={(e) => setNewReport({ ...newReport, password: e.target.value })}
-                    className="w-full bg-white text-slate-900 rounded-lg border border-slate-200 px-3 py-1.5 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
+    // --- 새 화장실 정보 제보 처리 ---
+    reportForm.onsubmit = (e) => {
+      e.preventDefault();
+      const nameVal = reportName.value.trim();
+      const addrVal = reportAddress.value.trim();
+      if (!nameVal || !addrVal) return;
 
-            <button 
-              type="submit"
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs py-3 rounded-lg shadow-md transition-all active:scale-98"
-            >
-              제보하기 등록
-            </button>
-          </form>
-        </div>
+      // 사용자 현재 위치 주변에 무작위 배치 가상 시뮬레이션
+      const randomOffsetLat = (Math.random() - 0.5) * 0.003;
+      const randomOffsetLng = (Math.random() - 0.5) * 0.003;
 
-        {/* 탭 4: 안심 대화방/커뮤니티 */}
-        <div className={`p-4 ${activeTab === 'community' ? 'block' : 'hidden'}`}>
-          <h2 className="font-black text-lg text-slate-950 mb-1">급똥 대피소 쉼터</h2>
-          <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-            장민감증 환우 및 여행객들이 서로 소통하는 활발한 안심 공간입니다.
-          </p>
+      const newToilet = {
+        id: Date.now(),
+        name: `[제보] ${nameVal}`,
+        lat: userLocation.lat + randomOffsetLat,
+        lng: userLocation.lng + randomOffsetLng,
+        address: addrVal,
+        type: reportType.value,
+        unisex: reportSpec.unisex,
+        paper: reportSpec.paper,
+        disabled: reportSpec.disabled,
+        free: reportSpec.free,
+        password: reportSpec.free ? "" : (reportPassword.value || "★1234"),
+        rating: 5.0,
+        reviews: [
+          { id: Date.now() + 1, user: "최초제보자", rating: 5, comment: "직접 제보한 쾌적한 화장실입니다. 깔끔히 이용해 주세요!", date: "2026-05-19" }
+        ]
+      };
 
-          <div className="bg-gradient-to-br from-indigo-50 to-blue-50 border border-indigo-100 rounded-xl p-4 mb-4">
-            <h3 className="font-extrabold text-sm text-indigo-900 flex items-center gap-1.5 mb-1">
-              <span>💡</span>
-              <span>과민성 장증후군 수칙</span>
-            </h3>
-            <p className="text-xs text-indigo-700 leading-relaxed font-medium">
-              1. 장거리 이동 전에는 자극적이거나 기름진 음식을 피하세요.<br />
-              2. 이 앱의 ‘상시개방(도어락없음)’ 필터를 사용하면 위급 시 진입 속도를 단축할 수 있습니다.
-            </p>
-          </div>
+      toilets.unshift(newToilet);
+      alert("소중한 화장실 제보가 완료되었습니다! 즉시 지도에 생성됩니다.");
+      
+      // 제보 폼 초기화
+      reportForm.reset();
+      reportSpec.unisex = false;
+      reportSpec.paper = true;
+      reportSpec.disabled = false;
+      reportSpec.free = true;
+      updateReportSpecUI();
 
-          <div className="space-y-3">
-            <div className="bg-white border border-slate-100 rounded-xl p-3 shadow-sm">
-              <div className="flex justify-between text-[11px] text-slate-400 font-bold mb-1">
-                <span>👤 장트러블러_26</span>
-                <span>3분 전</span>
-              </div>
-              <p className="text-xs text-slate-800 leading-relaxed">
-                오늘 인천 부평 지하상가 쪽에서 화장실 정말 급했었는데, 이 어플 덕분에 비밀번호 안 걸린 화장실로 1분 만에 뛰어가서 살았습니다 ㅠㅠ 다들 제보 많이 해주세요!
-              </p>
-            </div>
+      // 지도로 강제 이동 및 신규 화장실 선택 처리
+      switchTab('map');
+      map.setView([newToilet.lat, newToilet.lng], 17);
+      showToiletDetail(newToilet);
+    };
 
-            <div className="bg-white border border-slate-100 rounded-xl p-3 shadow-sm">
-              <div className="flex justify-between text-[11px] text-slate-400 font-bold mb-1">
-                <span>👤 산책이좋아</span>
-                <span>30분 전</span>
-              </div>
-              <p className="text-xs text-slate-800 leading-relaxed">
-                구월동 근린공원 화장실 방금 썼는데, 관리자 이모님이 청소 방금 마치셔서 냄새도 안 나고 너무 깨끗합니다!
-              </p>
-            </div>
-          </div>
-        </div>
+    // 제보 서브 폼 토글 디자인 함수
+    function updateReportSpecUI() {
+      // 1) 남녀구분
+      if (reportSpec.unisex) {
+        repUnisexBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-orange-100 text-orange-700";
+        repUnisexBtn.innerText = "남녀공용";
+      } else {
+        repUnisexBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700";
+        repUnisexBtn.innerText = "남녀 분리형";
+      }
 
-      </main>
+      // 2) 휴지
+      if (reportSpec.paper) {
+        repPaperBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700";
+        repPaperBtn.innerText = "기본 제공";
+      } else {
+        repPaperBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-rose-100 text-rose-700";
+        repPaperBtn.innerText = "개별지참 필요";
+      }
 
-      {/* 4. 하단 네비게이션 탭 바 */}
-      <nav className="bg-white border-t border-slate-200 py-2.5 px-3 flex justify-around items-center z-10 shadow-lg">
-        <button 
-          onClick={() => { setActiveTab('map'); if (mapRef.current) setTimeout(() => mapRef.current.invalidateSize(), 150); }}
-          className={`flex flex-col items-center space-y-1 transition-all ${activeTab === 'map' ? 'text-indigo-600 scale-105' : 'text-slate-400 hover:text-slate-600'}`}
-        >
-          <span className="text-xl">🗺️</span>
-          <span className="text-[10px] font-bold">주변 지도</span>
-        </button>
+      // 3) 장애인
+      if (reportSpec.disabled) {
+        repDisabledBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700";
+        repDisabledBtn.innerText = "구비 완료";
+      } else {
+        repDisabledBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-slate-200 text-slate-500";
+        repDisabledBtn.innerText = "미설치";
+      }
 
-        <button 
-          onClick={() => setActiveTab('list')}
-          className={`flex flex-col items-center space-y-1 transition-all ${activeTab === 'list' ? 'text-indigo-600 scale-105' : 'text-slate-400 hover:text-slate-600'}`}
-        >
-          <span className="text-xl">📋</span>
-          <span className="text-[10px] font-bold">목록 보기</span>
-        </button>
+      // 4) 도어락
+      if (reportSpec.free) {
+        repFreeBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-indigo-100 text-indigo-700";
+        repFreeBtn.innerText = "비밀번호 없음";
+        repPasswordWrapper.classList.add('hidden');
+      } else {
+        repFreeBtn.className = "text-xs px-3 py-1 rounded-full font-bold bg-amber-100 text-amber-800";
+        repFreeBtn.innerText = "도어락 비밀번호 있음";
+        repPasswordWrapper.classList.remove('hidden');
+      }
+    }
 
-        <button 
-          onClick={() => setActiveTab('report')}
-          className={`flex flex-col items-center space-y-1 transition-all ${activeTab === 'report' ? 'text-indigo-600 scale-105' : 'text-slate-400 hover:text-slate-600'}`}
-        >
-          <span className="text-xl">✍️</span>
-          <span className="text-[10px] font-bold">화장실 제보</span>
-        </button>
 
-        <button 
-          onClick={() => setActiveTab('community')}
-          className={`flex flex-col items-center space-y-1 transition-all ${activeTab === 'community' ? 'text-indigo-600 scale-105' : 'text-slate-400 hover:text-slate-600'}`}
-        >
-          <span className="text-xl">💬</span>
-          <span className="text-[10px] font-bold">대피소 쉼터</span>
-        </button>
-      </nav>
-    </div>
-  );
-}
+    // --- 이벤트 핸들러 및 리스너 등록 ---
+    
+    // GPS 연동 수신 버튼
+    btnGps.onclick = () => getGeoLocation();
+
+    // 지역 및 지하철역 검색
+    searchForm.onsubmit = (e) => handleSearch(e);
+
+    // 원클릭 최단 화장실 비상 찾기
+    btnFindNearest.onclick = () => handleFindNearest();
+
+    // 도보 길찾기 시작하기 버튼
+    btnRoute.onclick = () => {
+      if (selectedToilet) {
+        startNavigation(selectedToilet);
+      }
+    };
+
+    // 경로 안내 취소
+    btnStopNav.onclick = () => stopNavigation();
+
+    // 리뷰 보기로 스크롤 이동
+    btnScrollReview.onclick = () => {
+      const el = document.getElementById('review-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+      }
+    };
+
+    // 상세 패널 닫기
+    btnClosePanel.onclick = () => {
+      selectedToiletPanel.classList.add('hidden');
+      selectedToilet = null;
+      updateMapAndMarkers();
+    };
+
+    // 상단 검색 필터 버튼 클릭 행동 정의
+    filterUnisex.onclick = () => {
+      filters.unisex = !filters.unisex;
+      filterUnisex.className = `filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${filters.unisex ? 'bg-indigo-100 border-indigo-400 text-indigo-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`;
+      updateMapAndMarkers();
+    };
+
+    filterPaper.onclick = () => {
+      filters.paper = !filters.paper;
+      filterPaper.className = `filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${filters.paper ? 'bg-indigo-100 border-indigo-400 text-indigo-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`;
+      updateMapAndMarkers();
+    };
+
+    filterDisabled.onclick = () => {
+      filters.disabled = !filters.disabled;
+      filterDisabled.className = `filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${filters.disabled ? 'bg-indigo-100 border-indigo-400 text-indigo-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`;
+      updateMapAndMarkers();
+    };
+
+    filterFree.onclick = () => {
+      filters.free = !filters.free;
+      filterFree.className = `filter-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all border ${filters.free ? 'bg-indigo-100 border-indigo-400 text-indigo-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`;
+      updateMapAndMarkers();
+    };
+
+    // 하단 탭 내비게이션 바 전환 연결
+    navMapBtn.onclick = () => switchTab('map');
+    navListBtn.onclick = () => switchTab('list');
+    navReportBtn.onclick = () => switchTab('report');
+    navCommunityBtn.onclick = () => switchTab('community');
+
+    // 제보 서브 양식 내부 클릭 액션
+    repUnisexBtn.onclick = () => { reportSpec.unisex = !reportSpec.unisex; updateReportSpecUI(); };
+    repPaperBtn.onclick = () => { reportSpec.paper = !reportSpec.paper; updateReportSpecUI(); };
+    repDisabledBtn.onclick = () => { reportSpec.disabled = !reportSpec.disabled; updateReportSpecUI(); };
+    repFreeBtn.onclick = () => { reportSpec.free = !reportSpec.free; updateReportSpecUI(); };
+
+
+    // --- 앱 첫 구동 온로드 세팅 ---
+    window.onload = () => {
+      // Lucide 아이콘 일괄 렌더링
+      lucide.createIcons();
+      
+      // Leaflet 맵 초기화
+      initMap();
+    };
+  </script>
+</body>
+</html>
